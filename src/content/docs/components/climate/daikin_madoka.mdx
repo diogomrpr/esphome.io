@@ -45,7 +45,9 @@ and confirm it on the Madoka. The ESP32 accepts the code automatically and saves
   Defaults to `10s`. ESPHome also requests a fresh reading two seconds after a power or mode change.
 - **adaptive_setpoints** (*Optional*, boolean) follows the controller's temperature profile. Defaults to `false`.
   Any temperature control under **controls** or **readings.temperature_profile** enables this behavior even if
-  you specify `false`. Adaptive control requires an **update_interval** shorter than `45s`.
+  you specify `false`.
+  Adaptive control requires an **update_interval** of `30s` or less. This leaves at least `15s` for queued commands
+  and Bluetooth delays before the profile expires.
 - **initial_layout** (*Optional*, string) chooses `linked` (default) or `independent` before ESPHome has saved a layout.
   Requires **controls.auto_target**. Use `independent` for a controller with separate targets to avoid an extra
   restart on first connection. This setting only affects the initial controls in Home Assistant.
@@ -65,9 +67,21 @@ In Heat or Cool you can change the active target. In Heat/Cool the thermostat of
 | Linked (equal) | Both 21 °C | Both 23 °C |
 | Independent | Only heating changes | Only cooling changes |
 
-Use whole degrees within the reported limits. ESPHome blocks temperature writes while disconnected, when the
-profile is unknown, when additional range restrictions are active or after `45s` without a valid setpoint report.
+When the targets are linked, changing one end of the range moves the other end to preserve the gap. For example,
+raising the heating target from 21 °C to 23 °C also raises the cooling target from 22 °C to 24 °C with a 1 °C gap.
+For independent targets, Heat/Cool requires the heating target to be at or below the cooling target. Heat and Cool
+allow the stored heating target to exceed the cooling target.
+
+Use whole degrees within the reported limits for changes. ESPHome preserves fractional readings such as 21.5 °C
+when you change the other independent target.
+
+ESPHome blocks temperature writes while disconnected, when the profile is unknown, when additional range
+restrictions are active or after `45s` without a valid setpoint report.
 A fresh, supported report restores control. ESPHome never changes the Madoka's temperature profile.
+
+You can still turn the unit off if a temperature in the same request is invalid or the profile has expired.
+For a combined mode and temperature change, ESPHome submits the mode and target over Bluetooth before it
+requests power on. If either submission fails after three attempts, ESPHome cancels the pending power-on request.
 
 ### Automatic Control Layout
 
