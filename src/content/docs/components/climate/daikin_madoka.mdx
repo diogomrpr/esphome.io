@@ -8,7 +8,7 @@ import MadokaControllerImg from './images/daikin_madoka.png';
 
 The `daikin_madoka` climate platform controls a Daikin Madoka (BRC1H) wired controller over Bluetooth Low Energy (BLE).
 It reports room temperature and lets you set the operating mode, target temperatures and fan speed.
-Optional readings provide information about maintenance, operating conditions and faults.
+Optional entities provide display controls, a filter reset button and readings for maintenance and troubleshooting.
 
 <Figure
   src={MadokaControllerImg}
@@ -44,26 +44,20 @@ and confirm it on the Madoka. The ESP32 accepts the code automatically and saves
 - **update_interval** (*Optional*, [Time](/guides/configuration-types/#time)) sets the climate polling interval.
   Defaults to `10s`. ESPHome also requests a fresh reading two seconds after a power or mode change.
 - **adaptive_setpoints** (*Optional*, boolean) follows the controller's temperature profile. Defaults to `false`.
-  Adaptive control requires an **update_interval** shorter than `45s`.
-- **readings** (*Optional*, mapping) adds [read-only entities](#readings). Configuring **temperature_profile**
-  under **readings** enables adaptive temperature control even if you specify `adaptive_setpoints: false`.
+  Any temperature control under **controls** or **readings.temperature_profile** enables this behavior even if
+  you specify `false`. Adaptive control requires an **update_interval** shorter than `45s`.
+- **initial_layout** (*Optional*, string) chooses `linked` (default) or `independent` before ESPHome has saved a layout.
+  Requires **controls.auto_target**. Use `independent` for a controller with separate targets to avoid an extra
+  restart on first connection. This setting only affects the initial controls in Home Assistant.
+- **controls** (*Optional*, mapping) adds [writable entities](#controls).
+- **readings** (*Optional*, mapping) adds [read-only entities](#readings).
 - All other options from [Climate](/components/climate/#config-climate).
 
 ## Adaptive Temperature Control
 
-To follow the profile set on the Madoka, enable `adaptive_setpoints` for that controller.
-
-```yaml
-climate:
-  - platform: daikin_madoka
-    name: "Madoka Climate"
-    ble_client_id: madoka_client
-    update_interval: 10s
-    adaptive_setpoints: true
-```
-
-ESPHome reads the profile, both targets and their limits together. In Heat or Cool you can change the active
-target. In Heat/Cool the thermostat offers a range. The profile determines how an edit affects the other target.
+With `adaptive_setpoints: true`, ESPHome reads the profile, both targets and their limits together.
+In Heat or Cool you can change the active target. In Heat/Cool the thermostat offers a range unless you configure
+**auto_target** and the targets are linked. The controller's profile determines how an edit affects the other target.
 
 | Temperature profile | Set heating to 21 °C | Set cooling to 23 °C |
 | --- | --- | --- |
@@ -75,8 +69,47 @@ Use whole degrees within the reported limits. ESPHome blocks temperature writes 
 profile is unknown, when additional range restrictions are active or after `45s` without a valid setpoint report.
 A fresh, supported report restores control. ESPHome never changes the Madoka's temperature profile.
 
-After changing a profile in Madoka Assistant, disconnect the phone so the ESP32 can reconnect.
-The next valid setpoint report updates how ESPHome handles temperature changes.
+### Automatic Control Layout
+
+Configure **auto_target**, **heat_target** and **cool_target** together to match the controls in Home Assistant
+to the profile. The number controls also let you edit saved temperatures while the unit is off.
+
+- **Linked** shows one thermostat target and one matching number. Both use the heating value in Heat and the
+  cooling value in other modes, including Auto and Off.
+- **Independent** shows separate heating and cooling numbers. Use these when the stored heating target is higher
+  than the cooling target and the thermostat range cannot represent them.
+
+After changing a profile in Madoka Assistant, disconnect the phone so the ESP32 can reconnect. Switching between
+linked profiles takes effect on the next valid read. Switching between linked and independent layouts requires
+three consecutive valid readings of the new layout. ESPHome then waits two seconds, saves and verifies the layout,
+and restarts the ESP32 to refresh discovery. It defers the restart during a firmware update. Temperature writes
+stay blocked while the reported profile and the displayed layout disagree.
+
+> [!IMPORTANT]
+> A restart briefly disconnects every controller on the ESP32. The climate entity stays the same, but inactive
+> numbers disappear from Home Assistant. Check automations that reference these numbers when changing profiles.
+
+Omit **auto_target** and **initial_layout** to keep a fixed layout without profile-triggered restarts.
+You can still enable **adaptive_setpoints** or configure individual heating and cooling numbers.
+
+## Controls
+
+Each entry under **controls** is optional. The Madoka platform provides no action for sending raw BLE commands.
+Number and select entities show values confirmed by the controller. A required reading can use `internal: true`
+to keep it available to ESPHome without exposing it in Home Assistant.
+
+- **auto_target** ([Number](/components/number/)) enables the automatic layout and sets the linked temperature.
+  Requires **heat_target** and **cool_target**.
+- **heat_target** and **cool_target** ([Number](/components/number/)) set the heating and cooling temperatures.
+  All three temperature numbers offer 16–32 °C in 1 °C steps. The controller can impose tighter limits.
+- **screen_contrast**, **screen_brightness** and **led_ring** ([Number](/components/number/)) set display contrast,
+  display brightness and LED ring brightness from 0 to 19. They require **display_contrast**, **display_brightness**
+  and **ring_brightness** respectively under **readings**.
+- **cooling_speed** and **heating_speed** ([Select](/components/select/)) display their respective stored fan speeds.
+  Each requires the corresponding **cooling_fan** or **heating_fan** reading. Changing either selector or the
+  thermostat fan speed writes both speeds together. One selector is usually enough.
+- **reset_filter** ([Button](/components/button/)) sends a filter reset and requests a fresh maintenance reading.
+  Requires **filter_cleaning**. Press it after servicing the filter. ESPHome never retries the reset automatically.
 
 ## Readings
 
@@ -114,6 +147,8 @@ These entries accept [Binary Sensor](/components/binary_sensor/) options.
 These entries accept [Text Sensor](/components/text_sensor/) options.
 
 - **temperature_profile** identifies linked targets with a 1 °C gap, linked equal targets or independent targets.
+- **command_status** reports pending, confirmed or unconfirmed commands and rejected temperature requests.
+  Use the maintenance indicators to check a filter reset.
 - **active_fault** reports the current fault code. **last_fault** can retain a code after the fault clears.
 - **heating_fan** and **cooling_fan** report the two stored speeds. They can differ after changes at the controller.
   **heating_fan_mask** and **cooling_fan_mask** report the fan capability masks in hexadecimal.
@@ -122,9 +157,9 @@ These entries accept [Text Sensor](/components/text_sensor/) options.
 
 ## Example With All Readings
 
-The example keeps six readings internal because the thermostat, profile and maintenance indicators provide
-the same information during normal operation. Remove `internal: true` from a reading to expose it, for example
-to collect separate room temperature statistics. Check existing automations before hiding a reading.
+This configuration uses one fan selector and keeps ten readings internal. The thermostat, controls, profile and
+maintenance indicators cover the common uses of those values. Remove `internal: true` from a reading to expose it,
+for example to collect separate room temperature statistics. Check existing automations before hiding a reading.
 
 Set `madoka_address` in `secrets.yaml` to the controller's Bluetooth address. Supply your Wi-Fi credentials and
 [native API](/components/api/) encryption key there as well.
@@ -161,10 +196,22 @@ climate:
     ble_client_id: madoka_client
     update_interval: 10s
     adaptive_setpoints: true
+    initial_layout: linked
+
+    controls:
+      auto_target: { name: "Set temperature", mode: box }
+      heat_target: { name: "Set heating temperature", mode: box }
+      cool_target: { name: "Set cooling temperature", mode: box }
+      cooling_speed: { name: "Fan speed" }
+      screen_contrast: { name: "Set screen contrast" }
+      screen_brightness: { name: "Set screen brightness" }
+      led_ring: { name: "Set LED ring brightness" }
+      reset_filter: { name: "Reset filter" }
 
     readings:
       controller_connected: { name: "Bluetooth connected" }
       power: { name: "Power" }
+      command_status: { name: "Command status" }
 
       temperature_profile: { name: "Temperature profile" }
       room_temperature: { name: "Room temperature", internal: true }
@@ -178,10 +225,10 @@ climate:
       cooling_minimum: { name: "Cooling minimum" }
       cooling_maximum: { name: "Cooling maximum" }
 
-      display_contrast: { name: "Screen contrast" }
-      display_brightness: { name: "Screen brightness" }
-      ring_brightness: { name: "LED ring brightness" }
-      cooling_fan: { name: "Cooling fan speed" }
+      display_contrast: { name: "Screen contrast", internal: true }
+      display_brightness: { name: "Screen brightness", internal: true }
+      ring_brightness: { name: "LED ring brightness", internal: true }
+      cooling_fan: { name: "Cooling fan speed", internal: true }
       heating_fan: { name: "Heating fan speed" }
       cooling_fan_mask: { name: "Cooling fan mask" }
       heating_fan_mask: { name: "Heating fan mask" }
@@ -222,11 +269,11 @@ climate:
 ## Multiple Controllers
 
 Use one BLE client and one climate entry per Madoka. Give each client a unique ID and reference it from the
-corresponding **ble_client_id**. Each controller has its own setpoint profile.
+corresponding **ble_client_id**. Each controller has its own setpoint profile and saved layout.
 
 To group each controller's entities on a separate Home Assistant device, declare a
 [sub-device](/components/esphome/#esphome-devices) with `relation: via` for each Madoka under `esphome.devices`.
-Set `device_id` on the climate entry and on **each** nested reading. Nested entities do not inherit
+Set `device_id` on the climate entry and on **each** nested control and reading. Nested entities do not inherit
 the climate entity's device ID.
 
 ## Credits
